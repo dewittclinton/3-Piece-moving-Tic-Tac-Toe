@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>3-Piece Moving Tic-Tac-Toe</title>
+  <title>3-Piece Moving Tic-Tac-Toe v1.1.1</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -25,12 +25,13 @@
     <!-- Top Utility Bar -->
     <header class="top-utility">
       <div class="nav-group">
+        <span id="version-badge" class="version-pill">v1.1.1</span>
         <button id="btn-home" class="icon-btn hidden" title="Home Menu" aria-label="Home Menu">
           <svg viewBox="0 0 24 24">
             <path d="M12 3.2 3 10.5V20a1 1 0 0 0 1 1h5.5v-6h5v6H20a1 1 0 0 0 1-1v-9.5L12 3.2z"/>
           </svg>
         </button>
-        <button id="btn-restart" class="icon-btn hidden" title="Restart Match" aria-label="Restart Match">
+        <button id="btn-restart" class="icon-btn hidden" title="New Round (Alternates Starter)" aria-label="New Round">
           <svg viewBox="0 0 24 24">
             <path d="M17.65 6.35A7.95 7.95 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/>
           </svg>
@@ -46,7 +47,7 @@
       </button>
     </header>
 
-    <!-- HOME SCREEN -->
+    <!-- HOME SCREEN (No Scroll) -->
     <section id="home-screen" class="screen">
       <div class="hero-block">
         <div class="logo-badge">Infinite Tactical Edition</div>
@@ -62,15 +63,15 @@
           <div class="mini-cell x">X</div>
         </div>
         <h1 class="game-title">3-Piece Moving<br/>Tic-Tac-Toe</h1>
-        <p class="game-subtitle">No draws. Maximum 3 pieces per player. Relocate your oldest piece to outsmart your rival!</p>
+        <p class="game-subtitle">No draws. Max 3 pieces per player. Relocate your oldest piece to outsmart your rival!</p>
       </div>
 
       <div class="rules-card">
         <h3>How It Works</h3>
         <ul class="rules-list">
-          <li><span class="rule-num">1</span><span><strong>Place 3 Pieces:</strong> First 3 turns, place your pieces on any empty square (numbered 1, 2, 3 by age).</span></li>
-          <li><span class="rule-num">2</span><span><strong>Move Piece #1:</strong> Once you have 3 pieces, your oldest piece (<strong>#1</strong>) pulses automatically—tap any empty square to slide it there!</span></li>
-          <li><span class="rule-num">3</span><span><strong>Shift &amp; Win:</strong> Moved piece #1 becomes <strong>#3</strong>, while #2 &rarr; #1 and #3 &rarr; #2. First to line up 3 wins!</span></li>
+          <li><span class="rule-num">1</span><span><strong>Place 3:</strong> First 3 turns, place pieces on empty squares (aged 1, 2, 3).</span></li>
+          <li><span class="rule-num">2</span><span><strong>Move #1:</strong> At 3 pieces, your oldest piece (<strong>#1</strong>) pulses—tap an empty square to slide it.</span></li>
+          <li><span class="rule-num">3</span><span><strong>Shift &amp; Win:</strong> Moved #1 becomes <strong>#3</strong> (#2&rarr;#1, #3&rarr;#2). First to 3-in-a-row wins!</span></li>
         </ul>
       </div>
 
@@ -79,7 +80,7 @@
         <button id="btn-mode-cpu" class="tactile-btn btn-cpu">
           <div class="btn-label-group">
             <span>1 Player (vs CPU)</span>
-            <span class="btn-sub">Challenge a tactical AI opponent</span>
+            <span class="btn-sub">Easy, Medium, or Hard AI</span>
           </div>
           <span class="btn-arrow">&rarr;</span>
         </button>
@@ -87,34 +88,49 @@
         <button id="btn-mode-pvp" class="tactile-btn btn-pvp">
           <div class="btn-label-group">
             <span>2 Players</span>
-            <span class="btn-sub">Pass &amp; play on the same screen</span>
+            <span class="btn-sub">Pass &amp; play &bull; Alternates starter</span>
           </div>
           <span class="btn-arrow">&rarr;</span>
         </button>
+
+        <button id="btn-mode-replay" class="tactile-btn btn-replay" disabled>
+          <div class="btn-label-group">
+            <span>Replay Last Game</span>
+            <span id="replay-btn-sub" class="btn-sub">Finish a match to unlock replay</span>
+          </div>
+          <span class="btn-arrow">&#9654;</span>
+        </button>
       </div>
 
-      <!-- 1P Side Selection Panel -->
+      <!-- 1P Side & Difficulty Selection Panel -->
       <div id="role-picker" class="picker-panel hidden">
+        <div class="picker-title">CPU Difficulty</div>
+        <div class="diff-grid" id="diff-grid">
+          <button type="button" class="diff-btn" data-diff="easy">Easy</button>
+          <button type="button" class="diff-btn active" data-diff="medium">Medium</button>
+          <button type="button" class="diff-btn" data-diff="hard">Hard</button>
+        </div>
+
         <div class="picker-title">Choose Your Piece</div>
         <div class="role-grid">
           <button id="btn-pick-x" class="role-option role-x">
             <span class="role-symbol">X</span>
             <span class="role-name">Play as X</span>
-            <span class="role-desc">Goes First</span>
+            <span class="role-desc">Starts Game 1</span>
           </button>
           <button id="btn-pick-o" class="role-option role-o">
             <span class="role-symbol">O</span>
             <span class="role-name">Play as O</span>
-            <span class="role-desc">Goes Second</span>
+            <span class="role-desc">CPU Starts Game 1</span>
           </button>
         </div>
         <button id="btn-cancel-picker" class="back-link-btn">&larr; Back to Modes</button>
       </div>
     </section>
 
-    <!-- GAME SCREEN -->
+    <!-- GAME & REPLAY SCREEN -->
     <section id="game-screen" class="screen hidden">
-      <!-- Scoreboard -->
+      <!-- Scoreboard + Live Turn Counter -->
       <div class="scoreboard">
         <div id="pill-x" class="player-pill active-x">
           <div class="pill-avatar x">X</div>
@@ -124,7 +140,13 @@
           </div>
         </div>
 
-        <div class="vs-divider">VS</div>
+        <div class="center-hud-box">
+          <span id="mode-tag" class="mode-tag">2P</span>
+          <div class="turn-counter-pill">
+            <span class="turn-count-label">TURN</span>
+            <span id="live-turn-count" class="turn-count-num">1</span>
+          </div>
+        </div>
 
         <div id="pill-o" class="player-pill right">
           <div class="pill-avatar o">O</div>
@@ -147,13 +169,13 @@
       <!-- 3x3 Board -->
       <div class="board-wrapper" id="board-wrapper">
         <div class="board-grid" id="board-grid"></div>
-        <svg id="win-line-svg" class="win-line-svg hidden" viewBox="0 0 300 300">
+        <svg id="win-line-svg" class="win-line-svg hidden">
           <line id="win-line" class="win-line-path" x1="0" y1="0" x2="0" y2="0" />
         </svg>
       </div>
 
-      <!-- Age Indicator Legend -->
-      <div class="legend-bar">
+      <!-- Normal Legend Bar (Shown during active play) -->
+      <div id="legend-bar" class="legend-bar">
         <div class="legend-item">
           <span class="legend-chip c1">1</span>
           <span>Moves Next</span>
@@ -167,6 +189,25 @@
           <span>Newest</span>
         </div>
       </div>
+
+      <!-- Post-Game Final Board Inspection Bar -->
+      <div id="final-board-bar" class="replay-bar hidden">
+        <button id="btn-final-to-replay" class="ctrl-btn accent">
+          <span>&#9654; Replay Moves</span>
+        </button>
+        <button id="btn-final-play-again" class="ctrl-btn primary">
+          <span>Play Again</span>
+        </button>
+      </div>
+
+      <!-- Replay Mode Controls Bar -->
+      <div id="replay-controls-bar" class="replay-bar hidden">
+        <button id="btn-rep-start" class="ctrl-btn" title="Jump to Start">&#9198;</button>
+        <button id="btn-rep-prev" class="ctrl-btn" title="Previous Turn">&#9664;</button>
+        <button id="btn-rep-play" class="ctrl-btn primary" title="Play / Pause">&#9654; Play</button>
+        <button id="btn-rep-next" class="ctrl-btn" title="Next Turn">&#9654;</button>
+        <button id="btn-rep-end" class="ctrl-btn accent" title="Jump to Final Board">Final &#9197;</button>
+      </div>
     </section>
 
     <!-- Celebratory Win Modal -->
@@ -175,10 +216,19 @@
         <div id="win-badge" class="trophy-circle">X</div>
         <h2 id="win-heading" class="win-title">Player X Wins!</h2>
         <p id="win-detail" class="win-subtitle">3-in-a-row achieved in 6 turns</p>
+        <p id="win-next-starter" class="next-starter-note">O will go first next round</p>
         <div class="modal-actions">
           <button id="btn-play-again" class="tactile-btn btn-cpu" style="justify-content: center;">
             <span>Play Again</span>
           </button>
+          <div class="modal-split-row">
+            <button id="btn-view-board" class="modal-btn-secondary">
+              View Final Board
+            </button>
+            <button id="btn-modal-replay" class="modal-btn-secondary">
+              &#9654; Replay Game
+            </button>
+          </div>
           <button id="btn-modal-home" class="modal-btn-secondary">
             Return to Home Menu
           </button>
