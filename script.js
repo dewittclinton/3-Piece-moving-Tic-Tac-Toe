@@ -90,43 +90,49 @@
    * GAME CONSTANTS & STATE
    * ========================================================================= */
   const WIN_LINES = [
-    { cells: [0, 1, 2], coords: [30, 50, 270, 50] },
-    { cells: [3, 4, 5], coords: [30, 150, 270, 150] },
-    { cells: [6, 7, 8], coords: [30, 250, 270, 250] },
-    { cells: [0, 3, 6], coords: [50, 30, 50, 270] },
-    { cells: [1, 4, 7], coords: [150, 30, 150, 270] },
-    { cells: [2, 5, 8], coords: [250, 30, 250, 270] },
-    { cells: [0, 4, 8], coords: [35, 35, 265, 265] },
-    { cells: [2, 4, 6], coords: [265, 35, 35, 265] }
+    { cells: [0, 1, 2] },
+    { cells: [3, 4, 5] },
+    { cells: [6, 7, 8] },
+    { cells: [0, 3, 6] },
+    { cells: [1, 4, 7] },
+    { cells: [2, 5, 8] },
+    { cells: [0, 4, 8] },
+    { cells: [2, 4, 6] }
   ];
 
   const state = {
-    mode: "cpu",         // 'cpu' | 'pvp'
-    humanPlayer: "X",    // 'X' | 'O' (used when mode === 'cpu')
+    mode: "cpu",            // 'cpu' | 'pvp' | 'replay'
+    difficulty: "medium",   // 'easy' | 'medium' | 'hard'
+    humanPlayer: "X",       // 'X' | 'O' (used when mode === 'cpu')
     cpuPlayer: "O",
+    startingPlayer: "X",    // Alternates 'X' <-> 'O' after every game in both CPU & 2P
     currentPlayer: "X",
-    // Ordered queues of board indices (0..8) from oldest (index 0 => label #1) to newest (index 2 => label #3)
-    pieces: {
-      X: [],
-      O: []
-    },
-    scores: {
-      X: 0,
-      O: 0
-    },
+    pieces: { X: [], O: [] },
+    scores: { X: 0, O: 0 },
     turnCount: 0,
     isLocked: false,
     gameOver: false,
-    sessionId: 0
+    sessionId: 0,
+    // Single last-game replay storage (no archive of older games)
+    currentGameRecording: null,
+    lastGameRecord: null,
+    replay: {
+      active: false,
+      stepIndex: 0,         // 0 = empty board, N = after Nth move
+      playing: false,
+      timerId: null
+    }
   };
 
   /* =========================================================================
    * DOM ELEMENTS
    * ========================================================================= */
+  const versionBadge = document.getElementById("version-badge");
   const homeScreen = document.getElementById("home-screen");
   const gameScreen = document.getElementById("game-screen");
   const modeButtons = document.getElementById("mode-buttons");
   const rolePicker = document.getElementById("role-picker");
+  const diffButtons = document.querySelectorAll(".diff-btn");
 
   const btnHome = document.getElementById("btn-home");
   const btnRestart = document.getElementById("btn-restart");
@@ -136,6 +142,9 @@
 
   const btnModeCpu = document.getElementById("btn-mode-cpu");
   const btnModePvp = document.getElementById("btn-mode-pvp");
+  const btnModeReplay = document.getElementById("btn-mode-replay");
+  const replayBtnSub = document.getElementById("replay-btn-sub");
+
   const btnPickX = document.getElementById("btn-pick-x");
   const btnPickO = document.getElementById("btn-pick-o");
   const btnCancelPicker = document.getElementById("btn-cancel-picker");
@@ -146,6 +155,8 @@
   const labelO = document.getElementById("label-o");
   const scoreX = document.getElementById("score-x");
   const scoreO = document.getElementById("score-o");
+  const modeTag = document.getElementById("mode-tag");
+  const liveTurnCount = document.getElementById("live-turn-count");
 
   const turnDot = document.getElementById("turn-dot");
   const turnTitle = document.getElementById("turn-title");
@@ -155,11 +166,27 @@
   const winLineSvg = document.getElementById("win-line-svg");
   const winLine = document.getElementById("win-line");
 
+  const legendBar = document.getElementById("legend-bar");
+  const finalBoardBar = document.getElementById("final-board-bar");
+  const replayControlsBar = document.getElementById("replay-controls-bar");
+
+  const btnFinalToReplay = document.getElementById("btn-final-to-replay");
+  const btnFinalPlayAgain = document.getElementById("btn-final-play-again");
+
+  const btnRepStart = document.getElementById("btn-rep-start");
+  const btnRepPrev = document.getElementById("btn-rep-prev");
+  const btnRepPlay = document.getElementById("btn-rep-play");
+  const btnRepNext = document.getElementById("btn-rep-next");
+  const btnRepEnd = document.getElementById("btn-rep-end");
+
   const winModalBackdrop = document.getElementById("win-modal-backdrop");
   const winBadge = document.getElementById("win-badge");
   const winHeading = document.getElementById("win-heading");
   const winDetail = document.getElementById("win-detail");
+  const winNextStarter = document.getElementById("win-next-starter");
   const btnPlayAgain = document.getElementById("btn-play-again");
+  const btnViewBoard = document.getElementById("btn-view-board");
+  const btnModalReplay = document.getElementById("btn-modal-replay");
   const btnModalHome = document.getElementById("btn-modal-home");
 
   const confettiCanvas = document.getElementById("confetti-canvas");
@@ -198,56 +225,142 @@
   }
 
   /* =========================================================================
+   * DYNAMIC CENTER-ALIGNED WINNING STRIKE LINE
+   * ========================================================================= */
+  function drawCenteredWinLine(winCells, winner) {
+    const gridRect = boardGrid.getBoundingClientRect();
+    if (gridRect.width === 0 || gridRect.height === 0) return;
+
+    const firstCellRect = cellEls[winCells[0]].getBoundingClientRect();
+    const lastCellRect = cellEls[winCells[2]].getBoundingClientRect();
+
+    const cx1 = firstCellRect.left - gridRect.left + firstCellRect.width / 2;
+    const cy1 = firstCellRect.top - gridRect.top + firstCellRect.height / 2;
+    const cx2 = lastCellRect.left - gridRect.left + lastCellRect.width / 2;
+    const cy2 = lastCellRect.top - gridRect.top + lastCellRect.height / 2;
+
+    const dx = cx2 - cx1;
+    const dy = cy2 - cy1;
+    const len = Math.hypot(dx, dy) || 1;
+    const extend = firstCellRect.width * 0.25;
+
+    const x1 = cx1 - (dx / len) * extend;
+    const y1 = cy1 - (dy / len) * extend;
+    const x2 = cx2 + (dx / len) * extend;
+    const y2 = cy2 + (dy / len) * extend;
+
+    winLineSvg.setAttribute("viewBox", `0 0 ${gridRect.width} ${gridRect.height}`);
+    winLine.setAttribute("x1", x1.toFixed(1));
+    winLine.setAttribute("y1", y1.toFixed(1));
+    winLine.setAttribute("x2", x2.toFixed(1));
+    winLine.setAttribute("y2", y2.toFixed(1));
+
+    const colorVar = winner === "X" ? "var(--x-color)" : "var(--o-color)";
+    winLine.setAttribute("stroke", colorVar);
+    winLine.style.color = colorVar;
+    winLineSvg.classList.remove("hidden");
+  }
+
+  /* =========================================================================
    * SCREEN NAVIGATION & MATCH SETUP
    * ========================================================================= */
   function showHomeScreen() {
     state.sessionId++;
+    stopReplayTimer();
     stopConfetti();
+    state.replay.active = false;
+
     winModalBackdrop.classList.add("hidden");
     gameScreen.classList.add("hidden");
     homeScreen.classList.remove("hidden");
+
+    versionBadge.classList.remove("hidden");
     btnHome.classList.add("hidden");
     btnRestart.classList.add("hidden");
+
     rolePicker.classList.add("hidden");
     modeButtons.classList.remove("hidden");
+    updateHomeReplayButton();
+  }
+
+  function updateHomeReplayButton() {
+    if (state.lastGameRecord) {
+      btnModeReplay.disabled = false;
+      const rec = state.lastGameRecord;
+      replayBtnSub.textContent = `${rec.summary} (${rec.moves.length} turns) • Tap to watch`;
+    } else {
+      btnModeReplay.disabled = true;
+      replayBtnSub.textContent = "Finish a match to unlock replay";
+    }
   }
 
   function startNewMode(mode, humanSide = "X") {
     state.mode = mode;
+    state.replay.active = false;
     state.humanPlayer = humanSide;
     state.cpuPlayer = humanSide === "X" ? "O" : "X";
     state.scores = { X: 0, O: 0 };
+    state.startingPlayer = "X"; // Game 1 starts with X, then alternates every round
 
     if (mode === "cpu") {
       labelX.textContent = humanSide === "X" ? "You (X)" : "CPU (X)";
       labelO.textContent = humanSide === "O" ? "You (O)" : "CPU (O)";
+      modeTag.textContent = `CPU • ${state.difficulty.toUpperCase()}`;
     } else {
       labelX.textContent = "Player X";
       labelO.textContent = "Player O";
+      modeTag.textContent = "2 PLAYERS";
     }
 
     scoreX.textContent = "0";
     scoreO.textContent = "0";
 
+    versionBadge.classList.add("hidden");
     homeScreen.classList.add("hidden");
     gameScreen.classList.remove("hidden");
     btnHome.classList.remove("hidden");
     btnRestart.classList.remove("hidden");
 
-    resetBoard();
+    startMatchRound(false);
   }
 
-  function resetBoard() {
+  function startMatchRound(alternateStarter = false) {
     state.sessionId++;
+    stopReplayTimer();
     stopConfetti();
+    state.replay.active = false;
+
+    if (alternateStarter) {
+      state.startingPlayer = state.startingPlayer === "X" ? "O" : "X";
+    }
+
     state.pieces = { X: [], O: [] };
-    state.currentPlayer = "X";
+    state.currentPlayer = state.startingPlayer;
     state.turnCount = 0;
     state.isLocked = false;
     state.gameOver = false;
 
+    // Initialize recording for this match
+    state.currentGameRecording = {
+      mode: state.mode,
+      difficulty: state.difficulty,
+      humanPlayer: state.humanPlayer,
+      cpuPlayer: state.cpuPlayer,
+      startingPlayer: state.startingPlayer,
+      labelX: labelX.textContent,
+      labelO: labelO.textContent,
+      moves: [],
+      winner: null,
+      winCells: [],
+      summary: ""
+    };
+
     winModalBackdrop.classList.add("hidden");
     winLineSvg.classList.add("hidden");
+    finalBoardBar.classList.add("hidden");
+    replayControlsBar.classList.add("hidden");
+    legendBar.classList.remove("hidden");
+    btnRestart.classList.remove("hidden");
 
     renderBoard();
     updateHUD();
@@ -264,7 +377,7 @@
     for (const p of ["X", "O"]) {
       const idx = state.pieces[p].indexOf(cellIndex);
       if (idx !== -1) {
-        return { player: p, ageNumber: idx + 1 }; // 1 = oldest, 3 = newest
+        return { player: p, ageNumber: idx + 1 };
       }
     }
     return null;
@@ -272,7 +385,8 @@
 
   function renderBoard(newlyPoppedCell = -1, winningCells = []) {
     const currentQueue = state.pieces[state.currentPlayer];
-    const isMovementPhase = currentQueue.length === 3 && !state.gameOver;
+    const isInteractive = !state.gameOver && !state.replay.active;
+    const isMovementPhase = currentQueue.length === 3 && isInteractive;
     const activeMoverCell = isMovementPhase ? currentQueue[0] : -1;
 
     for (let i = 0; i < 9; i++) {
@@ -297,7 +411,7 @@
           <span class="age-badge age-${info.ageNumber}">${info.ageNumber}</span>
         `;
         cell.appendChild(token);
-      } else if (!state.gameOver) {
+      } else if (isInteractive) {
         cell.classList.add("empty-target");
         if (isMovementPhase) {
           cell.classList.add("move-dest");
@@ -313,11 +427,18 @@
     pillX.classList.toggle("active-x", p === "X");
     pillO.classList.toggle("active-o", p === "O");
 
+    // Live in-game turn number (Turn 1 during first move, etc.)
+    const displayTurn = state.gameOver ? state.turnCount : state.turnCount + 1;
+    liveTurnCount.textContent = String(displayTurn);
+
     turnDot.className = `turn-dot ${p.toLowerCase()}`;
 
     let actorName = `Player ${p}'s Turn`;
     if (state.mode === "cpu") {
       actorName = p === state.humanPlayer ? `Your Turn (${p})` : `CPU's Turn (${p})`;
+    }
+    if (state.turnCount === 0) {
+      actorName += " (Starts Round)";
     }
     turnTitle.textContent = actorName;
 
@@ -332,12 +453,11 @@
    * CORE GAMEPLAY & SLIDING ANIMATION
    * ========================================================================= */
   function handleCellClick(cellIndex) {
-    if (state.gameOver || state.isLocked) return;
+    if (state.gameOver || state.isLocked || state.replay.active) return;
     if (state.mode === "cpu" && state.currentPlayer === state.cpuPlayer) return;
 
     const info = getOwnerAndAge(cellIndex);
     if (info !== null) {
-      // Occupied cell tapped — give tactile shake + hint sound
       sound.playInvalid();
       const cell = cellEls[cellIndex];
       cell.classList.remove("invalid-shake");
@@ -357,11 +477,17 @@
     if (queue.length < 3) {
       // PLACEMENT PHASE
       queue.push(targetIndex);
+      recordMoveStep({
+        player,
+        type: "place",
+        from: null,
+        to: targetIndex
+      });
       sound.playPlace(player);
       renderBoard(targetIndex);
       finalizeTurn(player);
     } else {
-      // MOVEMENT PHASE (Slide oldest piece #1 to targetIndex)
+      // MOVEMENT PHASE
       const fromIndex = queue[0];
       state.isLocked = true;
       sound.playSlide(player);
@@ -369,11 +495,29 @@
       animateSlidePiece(player, fromIndex, targetIndex, () => {
         queue.shift();
         queue.push(targetIndex);
+        recordMoveStep({
+          player,
+          type: "move",
+          from: fromIndex,
+          to: targetIndex
+        });
         state.isLocked = false;
         renderBoard(targetIndex);
         finalizeTurn(player);
       });
     }
+  }
+
+  function recordMoveStep(moveInfo) {
+    if (!state.currentGameRecording) return;
+    state.currentGameRecording.moves.push({
+      ...moveInfo,
+      turnNumber: state.turnCount,
+      snapshot: {
+        X: [...state.pieces.X],
+        O: [...state.pieces.O]
+      }
+    });
   }
 
   function animateSlidePiece(player, fromIndex, toIndex, onComplete) {
@@ -384,7 +528,6 @@
     const fromRect = fromCell.getBoundingClientRect();
     const toRect = toCell.getBoundingClientRect();
 
-    // Hide original token while clone glides across the board
     fromCell.innerHTML = "";
     fromCell.classList.remove("active-mover");
 
@@ -411,7 +554,7 @@
       clone.remove();
       if (state.sessionId !== currentSession) return;
       onComplete();
-    }, 285);
+    }, 265);
   }
 
   function checkWin(piecesArray) {
@@ -445,17 +588,27 @@
     state.scores[winner]++;
     scoreX.textContent = String(state.scores.X);
     scoreO.textContent = String(state.scores.O);
+    liveTurnCount.textContent = String(state.turnCount);
+
+    let winnerLabel = `Player ${winner} Won`;
+    if (state.mode === "cpu") {
+      winnerLabel = winner === state.humanPlayer ? `You (${winner}) Won` : `CPU (${winner}) Won`;
+    }
+
+    // Save ONLY the single last completed game (overwriting any previous game)
+    if (state.currentGameRecording) {
+      state.currentGameRecording.winner = winner;
+      state.currentGameRecording.winCells = [...winLineInfo.cells];
+      state.currentGameRecording.summary = winnerLabel;
+      state.lastGameRecord = state.currentGameRecording;
+    }
+
+    turnDot.className = `turn-dot ${winner.toLowerCase()}`;
+    turnTitle.textContent = `${winnerLabel} in ${state.turnCount} Turns!`;
+    turnSubtitle.textContent = "Final Board • Use controls below to replay or start next round";
 
     renderBoard(-1, winLineInfo.cells);
-
-    // Draw glowing SVG strike line
-    const [x1, y1, x2, y2] = winLineInfo.coords;
-    winLine.setAttribute("x1", x1);
-    winLine.setAttribute("y1", y1);
-    winLine.setAttribute("x2", x2);
-    winLine.setAttribute("y2", y2);
-    winLine.setAttribute("stroke", winner === "X" ? "var(--x-color)" : "var(--o-color)");
-    winLineSvg.classList.remove("hidden");
+    drawCenteredWinLine(winLineInfo.cells, winner);
 
     sound.playWin();
     startConfetti(winner);
@@ -464,7 +617,7 @@
     setTimeout(() => {
       if (state.sessionId !== currentSession) return;
       showWinModal(winner);
-    }, 650);
+    }, 620);
   }
 
   function showWinModal(winner) {
@@ -480,24 +633,200 @@
     }
 
     winDetail.textContent = `3-in-a-row completed in ${state.turnCount} turns`;
+
+    const nextStarter = state.startingPlayer === "X" ? "O" : "X";
+    let nextStarterDesc = `Alternating Start: ${nextStarter} goes first next round`;
+    if (state.mode === "cpu") {
+      const who = nextStarter === state.humanPlayer ? `You (${nextStarter})` : `CPU (${nextStarter})`;
+      nextStarterDesc = `Next Round Starter: ${who}`;
+    }
+    winNextStarter.textContent = nextStarterDesc;
+
     winModalBackdrop.classList.remove("hidden");
   }
 
   /* =========================================================================
-   * SMART CPU AI (Minimax with Alpha-Beta Pruning modeling FIFO 3-Piece Queues)
+   * REPLAY LAST GAME MODE & FINAL BOARD VIEW
+   * ========================================================================= */
+  function viewFinalBoard() {
+    stopConfetti();
+    winModalBackdrop.classList.add("hidden");
+    legendBar.classList.add("hidden");
+    replayControlsBar.classList.add("hidden");
+    finalBoardBar.classList.remove("hidden");
+  }
+
+  function startReplayMode() {
+    if (!state.lastGameRecord) return;
+    state.sessionId++;
+    stopConfetti();
+    stopReplayTimer();
+
+    const rec = state.lastGameRecord;
+    state.replay.active = true;
+    state.replay.stepIndex = 0;
+    state.replay.playing = false;
+
+    winModalBackdrop.classList.add("hidden");
+    versionBadge.classList.add("hidden");
+    homeScreen.classList.add("hidden");
+    gameScreen.classList.remove("hidden");
+
+    btnHome.classList.remove("hidden");
+    btnRestart.classList.add("hidden");
+
+    legendBar.classList.add("hidden");
+    finalBoardBar.classList.add("hidden");
+    replayControlsBar.classList.remove("hidden");
+
+    labelX.textContent = rec.labelX;
+    labelO.textContent = rec.labelO;
+    modeTag.textContent = "REPLAY";
+
+    applyReplayStep(0, false);
+    toggleReplayAutoPlay(true);
+  }
+
+  function stopReplayTimer() {
+    if (state.replay.timerId) {
+      clearTimeout(state.replay.timerId);
+      state.replay.timerId = null;
+    }
+    state.replay.playing = false;
+    btnRepPlay.innerHTML = "&#9654; Play";
+  }
+
+  function toggleReplayAutoPlay(forceStart = null) {
+    if (!state.lastGameRecord) return;
+    const total = state.lastGameRecord.moves.length;
+    const shouldPlay = forceStart !== null ? forceStart : !state.replay.playing;
+
+    if (!shouldPlay) {
+      stopReplayTimer();
+      return;
+    }
+
+    // If already at the end, restart from turn 0
+    if (state.replay.stepIndex >= total) {
+      applyReplayStep(0, false);
+    }
+
+    state.replay.playing = true;
+    btnRepPlay.innerHTML = "&#10074;&#10074; Pause";
+    scheduleNextReplayTick();
+  }
+
+  function scheduleNextReplayTick() {
+    if (!state.replay.playing || !state.lastGameRecord) return;
+    const total = state.lastGameRecord.moves.length;
+
+    state.replay.timerId = setTimeout(() => {
+      if (!state.replay.playing || !state.replay.active) return;
+      if (state.replay.stepIndex < total) {
+        applyReplayStep(state.replay.stepIndex + 1, true);
+        if (state.replay.stepIndex < total) {
+          scheduleNextReplayTick();
+        } else {
+          stopReplayTimer();
+        }
+      } else {
+        stopReplayTimer();
+      }
+    }, 850);
+  }
+
+  function applyReplayStep(targetStep, animate = false) {
+    if (!state.lastGameRecord) return;
+    const rec = state.lastGameRecord;
+    const total = rec.moves.length;
+    const clamped = Math.max(0, Math.min(total, targetStep));
+    state.replay.stepIndex = clamped;
+
+    winLineSvg.classList.add("hidden");
+
+    if (clamped === 0) {
+      state.pieces = { X: [], O: [] };
+      state.currentPlayer = rec.startingPlayer;
+      liveTurnCount.textContent = `0/${total}`;
+      turnDot.className = `turn-dot ${rec.startingPlayer.toLowerCase()}`;
+      turnTitle.textContent = `Replay Ready • ${rec.startingPlayer} Started`;
+      turnSubtitle.textContent = "Press Play or Next to step through the match";
+      renderBoard();
+      updateReplayButtons();
+      return;
+    }
+
+    const move = rec.moves[clamped - 1];
+    const prevSnapshot = clamped >= 2 ? rec.moves[clamped - 2].snapshot : { X: [], O: [] };
+    const isFinalStep = clamped === total;
+
+    liveTurnCount.textContent = `${clamped}/${total}`;
+    turnDot.className = `turn-dot ${move.player.toLowerCase()}`;
+    pillX.classList.toggle("active-x", move.player === "X");
+    pillO.classList.toggle("active-o", move.player === "O");
+
+    const finishRender = () => {
+      state.pieces = {
+        X: [...move.snapshot.X],
+        O: [...move.snapshot.O]
+      };
+
+      if (isFinalStep) {
+        turnTitle.textContent = `Final Board • ${rec.summary}!`;
+        turnSubtitle.textContent = `Turn ${clamped} of ${total} • Winning 3-in-a-row`;
+        renderBoard(move.to, rec.winCells);
+        drawCenteredWinLine(rec.winCells, rec.winner);
+        if (animate) sound.playWin();
+      } else {
+        const actionDesc = move.type === "place"
+          ? `Placed piece on square ${move.to + 1}`
+          : `Moved #1 from square ${move.from + 1} &rarr; ${move.to + 1}`;
+        turnTitle.textContent = `Turn ${clamped}: Player ${move.player}`;
+        turnSubtitle.innerHTML = actionDesc;
+        renderBoard(move.to);
+      }
+      updateReplayButtons();
+    };
+
+    if (animate && move.type === "move") {
+      state.pieces = {
+        X: [...prevSnapshot.X],
+        O: [...prevSnapshot.O]
+      };
+      renderBoard();
+      sound.playSlide(move.player);
+      animateSlidePiece(move.player, move.from, move.to, finishRender);
+    } else {
+      if (animate) sound.playPlace(move.player);
+      finishRender();
+    }
+  }
+
+  function updateReplayButtons() {
+    if (!state.lastGameRecord) return;
+    const total = state.lastGameRecord.moves.length;
+    const cur = state.replay.stepIndex;
+    btnRepStart.disabled = cur === 0;
+    btnRepPrev.disabled = cur === 0;
+    btnRepNext.disabled = cur >= total;
+    btnRepEnd.disabled = cur >= total;
+  }
+
+  /* =========================================================================
+   * CPU AI WITH EASY, MEDIUM, AND HARD DIFFICULTIES
    * ========================================================================= */
   function scheduleCpuTurn() {
     state.isLocked = true;
     const currentSession = state.sessionId;
 
     setTimeout(() => {
-      if (state.sessionId !== currentSession || state.gameOver) return;
+      if (state.sessionId !== currentSession || state.gameOver || state.replay.active) return;
       state.isLocked = false;
-      const bestCell = computeBestCpuMove();
+      const bestCell = computeCpuMoveByDifficulty();
       if (bestCell !== null) {
         executeTurn(bestCell);
       }
-    }, 480);
+    }, 450);
   }
 
   function getEmptySquares(xQueue, oQueue) {
@@ -527,14 +856,12 @@
 
   function evaluateHeuristic(cpuQueue, humanQueue) {
     let score = 0;
-    // Center control bonus (especially for newer pieces that won't expire next turn)
     const cpuCenterIdx = cpuQueue.indexOf(4);
     if (cpuCenterIdx !== -1) score += (cpuCenterIdx + 1) * 4;
 
     const humanCenterIdx = humanQueue.indexOf(4);
     if (humanCenterIdx !== -1) score -= (humanCenterIdx + 1) * 4;
 
-    // Evaluate active pieces (pieces that remain on board after the next move: index 1 and 2 when length === 3)
     const cpuActive = cpuQueue.length === 3 ? [cpuQueue[1], cpuQueue[2]] : cpuQueue;
     const humanActive = humanQueue.length === 3 ? [humanQueue[1], humanQueue[2]] : humanQueue;
 
@@ -584,20 +911,18 @@
     }
   }
 
-  function computeBestCpuMove() {
+  function computeBestMinimaxMove(searchDepth) {
     const cpuSide = state.cpuPlayer;
     const xQueue = [...state.pieces.X];
     const oQueue = [...state.pieces.O];
     const empty = getEmptySquares(xQueue, oQueue);
     if (empty.length === 0) return null;
 
-    // Opening turn shortcut for crisp feel
     if (xQueue.length === 0 && oQueue.length === 0) {
       const openings = [4, 0, 2, 6, 8];
       return openings[Math.floor(Math.random() * openings.length)];
     }
 
-    const searchDepth = 6;
     let bestScore = -Infinity;
     let bestMoves = [];
 
@@ -615,6 +940,32 @@
     }
 
     return bestMoves[Math.floor(Math.random() * bestMoves.length)];
+  }
+
+  function computeCpuMoveByDifficulty() {
+    const xQueue = [...state.pieces.X];
+    const oQueue = [...state.pieces.O];
+    const empty = getEmptySquares(xQueue, oQueue);
+    if (empty.length === 0) return null;
+
+    if (state.difficulty === "easy") {
+      // Easy: 75% completely random move, 25% depth-1 lookahead
+      if (Math.random() < 0.75) {
+        return empty[Math.floor(Math.random() * empty.length)];
+      }
+      return computeBestMinimaxMove(1);
+    }
+
+    if (state.difficulty === "medium") {
+      // Medium: 30% random move, 70% depth-2 tactical lookahead
+      if (Math.random() < 0.3) {
+        return empty[Math.floor(Math.random() * empty.length)];
+      }
+      return computeBestMinimaxMove(2);
+    }
+
+    // Hard: Full depth-6 alpha-beta minimax
+    return computeBestMinimaxMove(6);
   }
 
   /* =========================================================================
@@ -687,6 +1038,15 @@
     iconSoundOff.classList.toggle("hidden", !isMuted);
   });
 
+  diffButtons.forEach(btn => {
+    btn.addEventListener("click", () => {
+      sound.playClick();
+      diffButtons.forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.difficulty = btn.dataset.diff;
+    });
+  });
+
   btnModeCpu.addEventListener("click", () => {
     sound.playClick();
     modeButtons.classList.add("hidden");
@@ -714,6 +1074,12 @@
     startNewMode("pvp", "X");
   });
 
+  btnModeReplay.addEventListener("click", () => {
+    if (!state.lastGameRecord) return;
+    sound.playClick();
+    startReplayMode();
+  });
+
   btnHome.addEventListener("click", () => {
     sound.playClick();
     showHomeScreen();
@@ -721,16 +1087,76 @@
 
   btnRestart.addEventListener("click", () => {
     sound.playClick();
-    resetBoard();
+    startMatchRound(true); // Alternates who goes first
   });
 
   btnPlayAgain.addEventListener("click", () => {
     sound.playClick();
-    resetBoard();
+    startMatchRound(true); // Alternates who goes first
+  });
+
+  btnFinalPlayAgain.addEventListener("click", () => {
+    sound.playClick();
+    startMatchRound(true); // Alternates who goes first
+  });
+
+  btnViewBoard.addEventListener("click", () => {
+    sound.playClick();
+    viewFinalBoard();
+  });
+
+  btnModalReplay.addEventListener("click", () => {
+    sound.playClick();
+    startReplayMode();
+  });
+
+  btnFinalToReplay.addEventListener("click", () => {
+    sound.playClick();
+    startReplayMode();
   });
 
   btnModalHome.addEventListener("click", () => {
     sound.playClick();
     showHomeScreen();
+  });
+
+  // Replay control bar buttons
+  btnRepStart.addEventListener("click", () => {
+    sound.playClick();
+    stopReplayTimer();
+    applyReplayStep(0, false);
+  });
+
+  btnRepPrev.addEventListener("click", () => {
+    sound.playClick();
+    stopReplayTimer();
+    applyReplayStep(state.replay.stepIndex - 1, false);
+  });
+
+  btnRepPlay.addEventListener("click", () => {
+    sound.playClick();
+    toggleReplayAutoPlay();
+  });
+
+  btnRepNext.addEventListener("click", () => {
+    sound.playClick();
+    stopReplayTimer();
+    applyReplayStep(state.replay.stepIndex + 1, true);
+  });
+
+  btnRepEnd.addEventListener("click", () => {
+    if (!state.lastGameRecord) return;
+    sound.playClick();
+    stopReplayTimer();
+    applyReplayStep(state.lastGameRecord.moves.length, false);
+  });
+
+  // Keep winning line centered if window resizes while final board is visible
+  window.addEventListener("resize", () => {
+    if (state.gameOver && state.lastGameRecord && !winLineSvg.classList.contains("hidden")) {
+      drawCenteredWinLine(state.lastGameRecord.winCells, state.lastGameRecord.winner);
+    } else if (state.replay.active && state.lastGameRecord && state.replay.stepIndex === state.lastGameRecord.moves.length) {
+      drawCenteredWinLine(state.lastGameRecord.winCells, state.lastGameRecord.winner);
+    }
   });
 })();
