@@ -101,11 +101,11 @@
   ];
 
   const state = {
-    mode: "cpu",            // 'cpu' | 'pvp' | 'replay'
+    mode: "cpu",            // 'cpu' | 'pvp'
     difficulty: "medium",   // 'easy' | 'medium' | 'hard'
     humanPlayer: "X",       // 'X' | 'O' (used when mode === 'cpu')
     cpuPlayer: "O",
-    startingPlayer: "X",    // Alternates 'X' <-> 'O' after every game in both CPU & 2P
+    startingPlayer: "X",    // Alternates 'X' <-> 'O' after every completed game
     currentPlayer: "X",
     pieces: { X: [], O: [] },
     scores: { X: 0, O: 0 },
@@ -118,7 +118,7 @@
     lastGameRecord: null,
     replay: {
       active: false,
-      stepIndex: 0,         // 0 = empty board, N = after Nth move
+      stepIndex: 0,
       playing: false,
       timerId: null
     }
@@ -178,6 +178,7 @@
   const btnRepPlay = document.getElementById("btn-rep-play");
   const btnRepNext = document.getElementById("btn-rep-next");
   const btnRepEnd = document.getElementById("btn-rep-end");
+  const btnRepContinue = document.getElementById("btn-rep-continue");
 
   const winModalBackdrop = document.getElementById("win-modal-backdrop");
   const winBadge = document.getElementById("win-badge");
@@ -264,6 +265,20 @@
   /* =========================================================================
    * SCREEN NAVIGATION & MATCH SETUP
    * ========================================================================= */
+  function updateModeLabelsAndTag() {
+    if (state.mode === "cpu") {
+      labelX.textContent = state.humanPlayer === "X" ? "You (X)" : "CPU (X)";
+      labelO.textContent = state.humanPlayer === "O" ? "You (O)" : "CPU (O)";
+      modeTag.textContent = `CPU • ${state.difficulty.toUpperCase()}`;
+    } else {
+      labelX.textContent = "Player X";
+      labelO.textContent = "Player O";
+      modeTag.textContent = "2 PLAYERS";
+    }
+    scoreX.textContent = String(state.scores.X);
+    scoreO.textContent = String(state.scores.O);
+  }
+
   function showHomeScreen() {
     state.sessionId++;
     stopReplayTimer();
@@ -300,20 +315,9 @@
     state.humanPlayer = humanSide;
     state.cpuPlayer = humanSide === "X" ? "O" : "X";
     state.scores = { X: 0, O: 0 };
-    state.startingPlayer = "X"; // Game 1 starts with X, then alternates every round
+    state.startingPlayer = "X";
 
-    if (mode === "cpu") {
-      labelX.textContent = humanSide === "X" ? "You (X)" : "CPU (X)";
-      labelO.textContent = humanSide === "O" ? "You (O)" : "CPU (O)";
-      modeTag.textContent = `CPU • ${state.difficulty.toUpperCase()}`;
-    } else {
-      labelX.textContent = "Player X";
-      labelO.textContent = "Player O";
-      modeTag.textContent = "2 PLAYERS";
-    }
-
-    scoreX.textContent = "0";
-    scoreO.textContent = "0";
+    updateModeLabelsAndTag();
 
     versionBadge.classList.add("hidden");
     homeScreen.classList.add("hidden");
@@ -322,6 +326,21 @@
     btnRestart.classList.remove("hidden");
 
     startMatchRound(false);
+  }
+
+  function continueMatchFromReplayOrPostGame() {
+    // If continuing after a replay, restore the match settings & scoreboard from the recorded match
+    if (state.replay.active && state.lastGameRecord) {
+      const rec = state.lastGameRecord;
+      state.mode = rec.mode;
+      state.difficulty = rec.difficulty;
+      state.humanPlayer = rec.humanPlayer;
+      state.cpuPlayer = rec.cpuPlayer;
+      state.startingPlayer = rec.startingPlayer;
+      state.scores = { ...rec.scoresAfter };
+    }
+    updateModeLabelsAndTag();
+    startMatchRound(true); // Alternate who goes first for the next round
   }
 
   function startMatchRound(alternateStarter = false) {
@@ -333,6 +352,8 @@
     if (alternateStarter) {
       state.startingPlayer = state.startingPlayer === "X" ? "O" : "X";
     }
+
+    updateModeLabelsAndTag();
 
     state.pieces = { X: [], O: [] };
     state.currentPlayer = state.startingPlayer;
@@ -352,7 +373,8 @@
       moves: [],
       winner: null,
       winCells: [],
-      summary: ""
+      summary: "",
+      scoresAfter: { ...state.scores }
     };
 
     winModalBackdrop.classList.add("hidden");
@@ -427,7 +449,6 @@
     pillX.classList.toggle("active-x", p === "X");
     pillO.classList.toggle("active-o", p === "O");
 
-    // Live in-game turn number (Turn 1 during first move, etc.)
     const displayTurn = state.gameOver ? state.turnCount : state.turnCount + 1;
     liveTurnCount.textContent = String(displayTurn);
 
@@ -595,17 +616,18 @@
       winnerLabel = winner === state.humanPlayer ? `You (${winner}) Won` : `CPU (${winner}) Won`;
     }
 
-    // Save ONLY the single last completed game (overwriting any previous game)
+    // Save ONLY the single last completed game (including current scoreboard)
     if (state.currentGameRecording) {
       state.currentGameRecording.winner = winner;
       state.currentGameRecording.winCells = [...winLineInfo.cells];
       state.currentGameRecording.summary = winnerLabel;
+      state.currentGameRecording.scoresAfter = { ...state.scores };
       state.lastGameRecord = state.currentGameRecording;
     }
 
     turnDot.className = `turn-dot ${winner.toLowerCase()}`;
     turnTitle.textContent = `${winnerLabel} in ${state.turnCount} Turns!`;
-    turnSubtitle.textContent = "Final Board • Use controls below to replay or start next round";
+    turnSubtitle.textContent = "Final Board • Replay moves or start the next round below";
 
     renderBoard(-1, winLineInfo.cells);
     drawCenteredWinLine(winLineInfo.cells, winner);
@@ -672,8 +694,9 @@
     homeScreen.classList.add("hidden");
     gameScreen.classList.remove("hidden");
 
+    // Keep BOTH Home and Next Round (btnRestart) accessible so you never lose your match
     btnHome.classList.remove("hidden");
-    btnRestart.classList.add("hidden");
+    btnRestart.classList.remove("hidden");
 
     legendBar.classList.add("hidden");
     finalBoardBar.classList.add("hidden");
@@ -681,6 +704,8 @@
 
     labelX.textContent = rec.labelX;
     labelO.textContent = rec.labelO;
+    scoreX.textContent = String(rec.scoresAfter.X);
+    scoreO.textContent = String(rec.scoresAfter.O);
     modeTag.textContent = "REPLAY";
 
     applyReplayStep(0, false);
@@ -693,7 +718,7 @@
       state.replay.timerId = null;
     }
     state.replay.playing = false;
-    btnRepPlay.innerHTML = "&#9654; Play";
+    btnRepPlay.innerHTML = "&#9654;";
   }
 
   function toggleReplayAutoPlay(forceStart = null) {
@@ -706,13 +731,12 @@
       return;
     }
 
-    // If already at the end, restart from turn 0
     if (state.replay.stepIndex >= total) {
       applyReplayStep(0, false);
     }
 
     state.replay.playing = true;
-    btnRepPlay.innerHTML = "&#10074;&#10074; Pause";
+    btnRepPlay.innerHTML = "&#10074;&#10074;";
     scheduleNextReplayTick();
   }
 
@@ -750,7 +774,7 @@
       liveTurnCount.textContent = `0/${total}`;
       turnDot.className = `turn-dot ${rec.startingPlayer.toLowerCase()}`;
       turnTitle.textContent = `Replay Ready • ${rec.startingPlayer} Started`;
-      turnSubtitle.textContent = "Press Play or Next to step through the match";
+      turnSubtitle.textContent = "Step through moves or tap Next Round to continue match";
       renderBoard();
       updateReplayButtons();
       return;
@@ -773,7 +797,7 @@
 
       if (isFinalStep) {
         turnTitle.textContent = `Final Board • ${rec.summary}!`;
-        turnSubtitle.textContent = `Turn ${clamped} of ${total} • Winning 3-in-a-row`;
+        turnSubtitle.textContent = `Turn ${clamped} of ${total} • Tap Next Round to keep playing`;
         renderBoard(move.to, rec.winCells);
         drawCenteredWinLine(rec.winCells, rec.winner);
         if (animate) sound.playWin();
@@ -949,7 +973,6 @@
     if (empty.length === 0) return null;
 
     if (state.difficulty === "easy") {
-      // Easy: 75% completely random move, 25% depth-1 lookahead
       if (Math.random() < 0.75) {
         return empty[Math.floor(Math.random() * empty.length)];
       }
@@ -957,14 +980,12 @@
     }
 
     if (state.difficulty === "medium") {
-      // Medium: 30% random move, 70% depth-2 tactical lookahead
       if (Math.random() < 0.3) {
         return empty[Math.floor(Math.random() * empty.length)];
       }
       return computeBestMinimaxMove(2);
     }
 
-    // Hard: Full depth-6 alpha-beta minimax
     return computeBestMinimaxMove(6);
   }
 
@@ -1087,17 +1108,27 @@
 
   btnRestart.addEventListener("click", () => {
     sound.playClick();
-    startMatchRound(true); // Alternates who goes first
+    if (state.replay.active || state.gameOver) {
+      continueMatchFromReplayOrPostGame();
+    } else {
+      // Mid-round restart keeps the current round's starting player
+      startMatchRound(false);
+    }
   });
 
   btnPlayAgain.addEventListener("click", () => {
     sound.playClick();
-    startMatchRound(true); // Alternates who goes first
+    continueMatchFromReplayOrPostGame();
   });
 
   btnFinalPlayAgain.addEventListener("click", () => {
     sound.playClick();
-    startMatchRound(true); // Alternates who goes first
+    continueMatchFromReplayOrPostGame();
+  });
+
+  btnRepContinue.addEventListener("click", () => {
+    sound.playClick();
+    continueMatchFromReplayOrPostGame();
   });
 
   btnViewBoard.addEventListener("click", () => {
@@ -1151,7 +1182,6 @@
     applyReplayStep(state.lastGameRecord.moves.length, false);
   });
 
-  // Keep winning line centered if window resizes while final board is visible
   window.addEventListener("resize", () => {
     if (state.gameOver && state.lastGameRecord && !winLineSvg.classList.contains("hidden")) {
       drawCenteredWinLine(state.lastGameRecord.winCells, state.lastGameRecord.winner);
