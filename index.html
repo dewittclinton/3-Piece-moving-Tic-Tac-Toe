@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>3-Piece Moving Tic-Tac-Toe v1.1.1</title>
+  <title>3-Piece Moving Tic-Tac-Toe v1.1.2</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -25,13 +25,13 @@
     <!-- Top Utility Bar -->
     <header class="top-utility">
       <div class="nav-group">
-        <span id="version-badge" class="version-pill">v1.1.1</span>
+        <span id="version-badge" class="version-pill">v1.1.2</span>
         <button id="btn-home" class="icon-btn hidden" title="Home Menu" aria-label="Home Menu">
           <svg viewBox="0 0 24 24">
             <path d="M12 3.2 3 10.5V20a1 1 0 0 0 1 1h5.5v-6h5v6H20a1 1 0 0 0 1-1v-9.5L12 3.2z"/>
           </svg>
         </button>
-        <button id="btn-restart" class="icon-btn hidden" title="New Round (Alternates Starter)" aria-label="New Round">
+        <button id="btn-restart" class="icon-btn hidden" title="Next Round (Keeps Score)" aria-label="Next Round">
           <svg viewBox="0 0 24 24">
             <path d="M17.65 6.35A7.95 7.95 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/>
           </svg>
@@ -196,17 +196,18 @@
           <span>&#9654; Replay Moves</span>
         </button>
         <button id="btn-final-play-again" class="ctrl-btn primary">
-          <span>Play Again</span>
+          <span>Next Round &rarr;</span>
         </button>
       </div>
 
-      <!-- Replay Mode Controls Bar -->
+      <!-- Replay Mode Controls Bar (Includes Next Round button to continue match) -->
       <div id="replay-controls-bar" class="replay-bar hidden">
-        <button id="btn-rep-start" class="ctrl-btn" title="Jump to Start">&#9198;</button>
-        <button id="btn-rep-prev" class="ctrl-btn" title="Previous Turn">&#9664;</button>
-        <button id="btn-rep-play" class="ctrl-btn primary" title="Play / Pause">&#9654; Play</button>
-        <button id="btn-rep-next" class="ctrl-btn" title="Next Turn">&#9654;</button>
-        <button id="btn-rep-end" class="ctrl-btn accent" title="Jump to Final Board">Final &#9197;</button>
+        <button id="btn-rep-start" class="ctrl-btn icon-only" title="Jump to Start">&#9198;</button>
+        <button id="btn-rep-prev" class="ctrl-btn icon-only" title="Previous Turn">&#9664;</button>
+        <button id="btn-rep-play" class="ctrl-btn accent" title="Play / Pause">&#9654;</button>
+        <button id="btn-rep-next" class="ctrl-btn icon-only" title="Next Turn">&#9654;</button>
+        <button id="btn-rep-end" class="ctrl-btn icon-only" title="Jump to Final Board">&#9197;</button>
+        <button id="btn-rep-continue" class="ctrl-btn primary" title="Continue Match (Keep Score)">Next Round &rarr;</button>
       </div>
     </section>
 
@@ -219,7 +220,7 @@
         <p id="win-next-starter" class="next-starter-note">O will go first next round</p>
         <div class="modal-actions">
           <button id="btn-play-again" class="tactile-btn btn-cpu" style="justify-content: center;">
-            <span>Play Again</span>
+            <span>Next Round</span>
           </button>
           <div class="modal-split-row">
             <button id="btn-view-board" class="modal-btn-secondary">
