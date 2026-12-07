@@ -69,6 +69,14 @@
       this.playTone({ freq: 190, endFreq: 130, type: "sawtooth", duration: 0.13, gain: 0.11 });
     }
 
+    playHint() {
+      this.playTone({ freq: 587.33, endFreq: 880, type: "sine", duration: 0.16, gain: 0.16 });
+    }
+
+    playTick() {
+      this.playTone({ freq: 780, endFreq: 740, type: "sine", duration: 0.045, gain: 0.11 });
+    }
+
     playWin() {
       const notes = [523.25, 659.25, 783.99, 1046.5];
       notes.forEach((n, idx) => {
@@ -89,6 +97,9 @@
   /* =========================================================================
    * GAME CONSTANTS & STATE
    * ========================================================================= */
+  const STORAGE_KEY = "moving_ttt_v113_prefs";
+  const TURN_TIME_LIMIT = 15; // 15 seconds per turn option (2-Player only)
+
   const WIN_LINES = [
     { cells: [0, 1, 2] },
     { cells: [3, 4, 5] },
@@ -103,6 +114,14 @@
   const state = {
     mode: "cpu",            // 'cpu' | 'pvp'
     difficulty: "medium",   // 'easy' | 'medium' | 'hard'
+    turnTimerEnabled: false,
+    turnTimeLeft: TURN_TIME_LIMIT,
+    turnTimerId: null,
+    customNames: {
+      solo: "You",
+      p1: "Player X",
+      p2: "Player O"
+    },
     humanPlayer: "X",       // 'X' | 'O' (used when mode === 'cpu')
     cpuPlayer: "O",
     startingPlayer: "X",    // Alternates 'X' <-> 'O' after every completed game
@@ -110,6 +129,7 @@
     pieces: { X: [], O: [] },
     scores: { X: 0, O: 0 },
     turnCount: 0,
+    hintCell: -1,
     isLocked: false,
     gameOver: false,
     sessionId: 0,
@@ -120,6 +140,7 @@
       active: false,
       stepIndex: 0,
       playing: false,
+      speed: 1,             // 1 or 2 (1x / 2x)
       timerId: null
     }
   };
@@ -129,13 +150,21 @@
    * ========================================================================= */
   const versionBadge = document.getElementById("version-badge");
   const homeScreen = document.getElementById("home-screen");
+  const homeRulesCard = document.getElementById("home-rules-card");
   const gameScreen = document.getElementById("game-screen");
   const modeButtons = document.getElementById("mode-buttons");
   const rolePicker = document.getElementById("role-picker");
+  const pvpPicker = document.getElementById("pvp-picker");
+
   const diffButtons = document.querySelectorAll(".diff-btn");
+  const timerToggleButtons = document.querySelectorAll("[data-timer-toggle]");
+  const input1pName = document.getElementById("input-1p-name");
+  const inputP1Name = document.getElementById("input-p1-name");
+  const inputP2Name = document.getElementById("input-p2-name");
 
   const btnHome = document.getElementById("btn-home");
   const btnRestart = document.getElementById("btn-restart");
+  const btnHint = document.getElementById("btn-hint");
   const btnMute = document.getElementById("btn-mute");
   const iconSoundOn = document.getElementById("icon-sound-on");
   const iconSoundOff = document.getElementById("icon-sound-off");
@@ -148,6 +177,8 @@
   const btnPickX = document.getElementById("btn-pick-x");
   const btnPickO = document.getElementById("btn-pick-o");
   const btnCancelPicker = document.getElementById("btn-cancel-picker");
+  const btnStartPvp = document.getElementById("btn-start-pvp");
+  const btnCancelPvp = document.getElementById("btn-cancel-pvp");
 
   const pillX = document.getElementById("pill-x");
   const pillO = document.getElementById("pill-o");
@@ -157,9 +188,11 @@
   const scoreO = document.getElementById("score-o");
   const modeTag = document.getElementById("mode-tag");
   const liveTurnCount = document.getElementById("live-turn-count");
+  const btnResetScore = document.getElementById("btn-reset-score");
 
   const turnDot = document.getElementById("turn-dot");
   const turnTitle = document.getElementById("turn-title");
+  const turnTimerPill = document.getElementById("turn-timer-pill");
   const turnSubtitle = document.getElementById("turn-subtitle");
 
   const boardGrid = document.getElementById("board-grid");
@@ -178,7 +211,12 @@
   const btnRepPlay = document.getElementById("btn-rep-play");
   const btnRepNext = document.getElementById("btn-rep-next");
   const btnRepEnd = document.getElementById("btn-rep-end");
+  const btnRepSpeed = document.getElementById("btn-rep-speed");
   const btnRepContinue = document.getElementById("btn-rep-continue");
+
+  const hintModalBackdrop = document.getElementById("hint-modal-backdrop");
+  const btnConfirmHint = document.getElementById("btn-confirm-hint");
+  const btnCancelHint = document.getElementById("btn-cancel-hint");
 
   const winModalBackdrop = document.getElementById("win-modal-backdrop");
   const winBadge = document.getElementById("win-badge");
@@ -193,6 +231,68 @@
   const confettiCanvas = document.getElementById("confetti-canvas");
   const confettiCtx = confettiCanvas.getContext("2d");
   let confettiFrame = null;
+
+  /* =========================================================================
+   * LOCALSTORAGE SETTINGS PERSISTENCE
+   * ========================================================================= */
+  function loadSavedSettings() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return;
+      const data = JSON.parse(raw);
+
+      if (typeof data.muted === "boolean") {
+        sound.muted = data.muted;
+        iconSoundOn.classList.toggle("hidden", sound.muted);
+        iconSoundOff.classList.toggle("hidden", !sound.muted);
+      }
+
+      if (["easy", "medium", "hard"].includes(data.difficulty)) {
+        state.difficulty = data.difficulty;
+        diffButtons.forEach(b => {
+          b.classList.toggle("active", b.dataset.diff === state.difficulty);
+        });
+      }
+
+      if (typeof data.turnTimerEnabled === "boolean") {
+        state.turnTimerEnabled = data.turnTimerEnabled;
+        syncTimerToggleUI();
+      }
+
+      if (data.customNames) {
+        if (data.customNames.solo) input1pName.value = data.customNames.solo;
+        if (data.customNames.p1) inputP1Name.value = data.customNames.p1;
+        if (data.customNames.p2) inputP2Name.value = data.customNames.p2;
+      }
+    } catch (e) {
+      // Ignore storage errors in restricted environments
+    }
+  }
+
+  function saveSettings() {
+    try {
+      const payload = {
+        muted: sound.muted,
+        difficulty: state.difficulty,
+        turnTimerEnabled: state.turnTimerEnabled,
+        customNames: {
+          solo: input1pName.value.trim(),
+          p1: inputP1Name.value.trim(),
+          p2: inputP2Name.value.trim()
+        }
+      };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    } catch (e) {
+      // Ignore storage errors
+    }
+  }
+
+  function syncTimerToggleUI() {
+    timerToggleButtons.forEach(btn => {
+      btn.classList.toggle("active", state.turnTimerEnabled);
+      btn.textContent = state.turnTimerEnabled ? "ON (15s)" : "OFF";
+    });
+  }
 
   /* =========================================================================
    * INITIALIZE BOARD CELLS
@@ -223,6 +323,30 @@
         <circle cx="32" cy="32" r="19"></circle>
       </svg>
     `;
+  }
+
+  /* =========================================================================
+   * PLAYER NAME HELPERS
+   * ========================================================================= */
+  function getPlayerDisplayName(side) {
+    if (state.mode === "cpu") {
+      const solo = state.customNames.solo || "You";
+      return side === state.humanPlayer ? `${solo} (${side})` : `CPU (${side})`;
+    }
+    const name = side === "X"
+      ? (state.customNames.p1 || "Player X")
+      : (state.customNames.p2 || "Player O");
+    return `${name} (${side})`;
+  }
+
+  function getShortPlayerName(side) {
+    if (state.mode === "cpu") {
+      const solo = state.customNames.solo || "You";
+      return side === state.humanPlayer ? solo : "CPU";
+    }
+    return side === "X"
+      ? (state.customNames.p1 || "Player X")
+      : (state.customNames.p2 || "Player O");
   }
 
   /* =========================================================================
@@ -263,16 +387,62 @@
   }
 
   /* =========================================================================
+   * 15-SECOND PER-TURN SHOT CLOCK (2-Player Mode Only)
+   * ========================================================================= */
+  function stopTurnTimer() {
+    if (state.turnTimerId) {
+      clearInterval(state.turnTimerId);
+      state.turnTimerId = null;
+    }
+    turnTimerPill.classList.add("hidden");
+    turnTimerPill.classList.remove("low-time");
+  }
+
+  function startTurnTimerIfEnabled() {
+    stopTurnTimer();
+    if (state.mode !== "pvp" || !state.turnTimerEnabled || state.gameOver || state.replay.active) return;
+
+    state.turnTimeLeft = TURN_TIME_LIMIT;
+    turnTimerPill.textContent = `${state.turnTimeLeft}s`;
+    turnTimerPill.classList.remove("hidden");
+
+    const currentSession = state.sessionId;
+    state.turnTimerId = setInterval(() => {
+      if (state.sessionId !== currentSession || state.gameOver || state.replay.active) {
+        stopTurnTimer();
+        return;
+      }
+      if (state.isLocked) return;
+
+      state.turnTimeLeft--;
+      turnTimerPill.textContent = `${Math.max(0, state.turnTimeLeft)}s`;
+
+      if (state.turnTimeLeft <= 3 && state.turnTimeLeft > 0) {
+        turnTimerPill.classList.add("low-time");
+        sound.playTick();
+      }
+
+      if (state.turnTimeLeft <= 0) {
+        stopTurnTimer();
+        const empty = getEmptySquares(state.pieces.X, state.pieces.O);
+        if (empty.length > 0) {
+          const autoCell = empty[Math.floor(Math.random() * empty.length)];
+          executeTurn(autoCell);
+        }
+      }
+    }, 1000);
+  }
+
+  /* =========================================================================
    * SCREEN NAVIGATION & MATCH SETUP
    * ========================================================================= */
   function updateModeLabelsAndTag() {
+    labelX.textContent = getPlayerDisplayName("X");
+    labelO.textContent = getPlayerDisplayName("O");
+
     if (state.mode === "cpu") {
-      labelX.textContent = state.humanPlayer === "X" ? "You (X)" : "CPU (X)";
-      labelO.textContent = state.humanPlayer === "O" ? "You (O)" : "CPU (O)";
       modeTag.textContent = `CPU • ${state.difficulty.toUpperCase()}`;
     } else {
-      labelX.textContent = "Player X";
-      labelO.textContent = "Player O";
       modeTag.textContent = "2 PLAYERS";
     }
     scoreX.textContent = String(state.scores.X);
@@ -281,19 +451,24 @@
 
   function showHomeScreen() {
     state.sessionId++;
+    stopTurnTimer();
     stopReplayTimer();
     stopConfetti();
     state.replay.active = false;
 
     winModalBackdrop.classList.add("hidden");
+    hintModalBackdrop.classList.add("hidden");
     gameScreen.classList.add("hidden");
     homeScreen.classList.remove("hidden");
 
     versionBadge.classList.remove("hidden");
     btnHome.classList.add("hidden");
     btnRestart.classList.add("hidden");
+    btnHint.classList.add("hidden");
 
     rolePicker.classList.add("hidden");
+    pvpPicker.classList.add("hidden");
+    homeRulesCard.classList.remove("hidden");
     modeButtons.classList.remove("hidden");
     updateHomeReplayButton();
   }
@@ -310,6 +485,11 @@
   }
 
   function startNewMode(mode, humanSide = "X") {
+    state.customNames.solo = input1pName.value.trim() || "You";
+    state.customNames.p1 = inputP1Name.value.trim() || "Player X";
+    state.customNames.p2 = inputP2Name.value.trim() || "Player O";
+    saveSettings();
+
     state.mode = mode;
     state.replay.active = false;
     state.humanPlayer = humanSide;
@@ -324,12 +504,12 @@
     gameScreen.classList.remove("hidden");
     btnHome.classList.remove("hidden");
     btnRestart.classList.remove("hidden");
+    btnResetScore.classList.remove("hidden");
 
     startMatchRound(false);
   }
 
   function continueMatchFromReplayOrPostGame() {
-    // If continuing after a replay, restore the match settings & scoreboard from the recorded match
     if (state.replay.active && state.lastGameRecord) {
       const rec = state.lastGameRecord;
       state.mode = rec.mode;
@@ -339,12 +519,14 @@
       state.startingPlayer = rec.startingPlayer;
       state.scores = { ...rec.scoresAfter };
     }
+    btnResetScore.classList.remove("hidden");
     updateModeLabelsAndTag();
-    startMatchRound(true); // Alternate who goes first for the next round
+    startMatchRound(true);
   }
 
   function startMatchRound(alternateStarter = false) {
     state.sessionId++;
+    stopTurnTimer();
     stopReplayTimer();
     stopConfetti();
     state.replay.active = false;
@@ -358,10 +540,10 @@
     state.pieces = { X: [], O: [] };
     state.currentPlayer = state.startingPlayer;
     state.turnCount = 0;
+    state.hintCell = -1;
     state.isLocked = false;
     state.gameOver = false;
 
-    // Initialize recording for this match
     state.currentGameRecording = {
       mode: state.mode,
       difficulty: state.difficulty,
@@ -378,14 +560,17 @@
     };
 
     winModalBackdrop.classList.add("hidden");
+    hintModalBackdrop.classList.add("hidden");
     winLineSvg.classList.add("hidden");
     finalBoardBar.classList.add("hidden");
     replayControlsBar.classList.add("hidden");
     legendBar.classList.remove("hidden");
     btnRestart.classList.remove("hidden");
+    btnResetScore.classList.remove("hidden");
 
     renderBoard();
     updateHUD();
+    startTurnTimerIfEnabled();
 
     if (state.mode === "cpu" && state.currentPlayer === state.cpuPlayer) {
       scheduleCpuTurn();
@@ -438,6 +623,9 @@
         if (isMovementPhase) {
           cell.classList.add("move-dest");
         }
+        if (i === state.hintCell) {
+          cell.classList.add("hint-cell");
+        }
       }
     }
   }
@@ -454,12 +642,10 @@
 
     turnDot.className = `turn-dot ${p.toLowerCase()}`;
 
-    let actorName = `Player ${p}'s Turn`;
-    if (state.mode === "cpu") {
-      actorName = p === state.humanPlayer ? `Your Turn (${p})` : `CPU's Turn (${p})`;
-    }
+    const shortName = getShortPlayerName(p);
+    let actorName = shortName === "You" ? `Your Turn (${p})` : `${shortName}'s Turn (${p})`;
     if (state.turnCount === 0) {
-      actorName += " (Starts Round)";
+      actorName += " • Starts";
     }
     turnTitle.textContent = actorName;
 
@@ -467,6 +653,12 @@
       turnSubtitle.innerHTML = `Placement Phase &bull; Place piece <strong>#${queueLen + 1}</strong> of 3`;
     } else {
       turnSubtitle.innerHTML = `Movement Phase &bull; Tap an empty square to move <strong>#1</strong>`;
+    }
+
+    const showHintBtn = state.mode === "cpu" && !state.gameOver && !state.replay.active;
+    btnHint.classList.toggle("hidden", !showHintBtn);
+    if (showHintBtn) {
+      btnHint.disabled = p !== state.humanPlayer || state.isLocked || state.hintCell !== -1;
     }
   }
 
@@ -491,6 +683,9 @@
   }
 
   function executeTurn(targetIndex) {
+    stopTurnTimer();
+    state.hintCell = -1;
+
     const player = state.currentPlayer;
     const queue = state.pieces[player];
     state.turnCount++;
@@ -598,6 +793,7 @@
     state.currentPlayer = player === "X" ? "O" : "X";
     renderBoard();
     updateHUD();
+    startTurnTimerIfEnabled();
 
     if (state.mode === "cpu" && state.currentPlayer === state.cpuPlayer) {
       scheduleCpuTurn();
@@ -605,18 +801,17 @@
   }
 
   function handleWin(winner, winLineInfo) {
+    stopTurnTimer();
     state.gameOver = true;
     state.scores[winner]++;
     scoreX.textContent = String(state.scores.X);
     scoreO.textContent = String(state.scores.O);
     liveTurnCount.textContent = String(state.turnCount);
+    btnHint.classList.add("hidden");
 
-    let winnerLabel = `Player ${winner} Won`;
-    if (state.mode === "cpu") {
-      winnerLabel = winner === state.humanPlayer ? `You (${winner}) Won` : `CPU (${winner}) Won`;
-    }
+    const winnerShort = getShortPlayerName(winner);
+    const winnerLabel = winnerShort === "You" ? `You (${winner}) Won` : `${winnerShort} (${winner}) Won`;
 
-    // Save ONLY the single last completed game (including current scoreboard)
     if (state.currentGameRecording) {
       state.currentGameRecording.winner = winner;
       state.currentGameRecording.winCells = [...winLineInfo.cells];
@@ -647,28 +842,19 @@
     winBadge.style.color = winner === "X" ? "var(--x-color)" : "var(--o-color)";
     winBadge.style.borderColor = winner === "X" ? "var(--x-color)" : "var(--o-color)";
 
-    if (state.mode === "cpu") {
-      const humanWon = winner === state.humanPlayer;
-      winHeading.textContent = humanWon ? "Victory! You Win!" : "CPU Wins!";
-    } else {
-      winHeading.textContent = `Player ${winner} Wins!`;
-    }
-
+    const winnerShort = getShortPlayerName(winner);
+    winHeading.textContent = winnerShort === "You" ? "Victory! You Win!" : `${winnerShort} Wins!`;
     winDetail.textContent = `3-in-a-row completed in ${state.turnCount} turns`;
 
     const nextStarter = state.startingPlayer === "X" ? "O" : "X";
-    let nextStarterDesc = `Alternating Start: ${nextStarter} goes first next round`;
-    if (state.mode === "cpu") {
-      const who = nextStarter === state.humanPlayer ? `You (${nextStarter})` : `CPU (${nextStarter})`;
-      nextStarterDesc = `Next Round Starter: ${who}`;
-    }
-    winNextStarter.textContent = nextStarterDesc;
+    const nextShort = getShortPlayerName(nextStarter);
+    winNextStarter.textContent = `Next Round Starter: ${nextShort} (${nextStarter})`;
 
     winModalBackdrop.classList.remove("hidden");
   }
 
   /* =========================================================================
-   * REPLAY LAST GAME MODE & FINAL BOARD VIEW
+   * REPLAY LAST GAME MODE (With 1x/2x Speed Toggle & Next Round Continuation)
    * ========================================================================= */
   function viewFinalBoard() {
     stopConfetti();
@@ -681,6 +867,7 @@
   function startReplayMode() {
     if (!state.lastGameRecord) return;
     state.sessionId++;
+    stopTurnTimer();
     stopConfetti();
     stopReplayTimer();
 
@@ -690,13 +877,15 @@
     state.replay.playing = false;
 
     winModalBackdrop.classList.add("hidden");
+    hintModalBackdrop.classList.add("hidden");
     versionBadge.classList.add("hidden");
     homeScreen.classList.add("hidden");
     gameScreen.classList.remove("hidden");
 
-    // Keep BOTH Home and Next Round (btnRestart) accessible so you never lose your match
     btnHome.classList.remove("hidden");
     btnRestart.classList.remove("hidden");
+    btnHint.classList.add("hidden");
+    btnResetScore.classList.add("hidden");
 
     legendBar.classList.add("hidden");
     finalBoardBar.classList.add("hidden");
@@ -706,7 +895,7 @@
     labelO.textContent = rec.labelO;
     scoreX.textContent = String(rec.scoresAfter.X);
     scoreO.textContent = String(rec.scoresAfter.O);
-    modeTag.textContent = "REPLAY";
+    modeTag.textContent = `REPLAY • ${state.replay.speed}X`;
 
     applyReplayStep(0, false);
     toggleReplayAutoPlay(true);
@@ -743,6 +932,7 @@
   function scheduleNextReplayTick() {
     if (!state.replay.playing || !state.lastGameRecord) return;
     const total = state.lastGameRecord.moves.length;
+    const intervalMs = state.replay.speed === 2 ? 425 : 850;
 
     state.replay.timerId = setTimeout(() => {
       if (!state.replay.playing || !state.replay.active) return;
@@ -756,7 +946,7 @@
       } else {
         stopReplayTimer();
       }
-    }, 850);
+    }, intervalMs);
   }
 
   function applyReplayStep(targetStep, animate = false) {
@@ -774,7 +964,7 @@
       liveTurnCount.textContent = `0/${total}`;
       turnDot.className = `turn-dot ${rec.startingPlayer.toLowerCase()}`;
       turnTitle.textContent = `Replay Ready • ${rec.startingPlayer} Started`;
-      turnSubtitle.textContent = "Step through moves or tap Next Round to continue match";
+      turnSubtitle.textContent = "Use arrows/buttons or tap Next to continue match";
       renderBoard();
       updateReplayButtons();
       return;
@@ -797,7 +987,7 @@
 
       if (isFinalStep) {
         turnTitle.textContent = `Final Board • ${rec.summary}!`;
-        turnSubtitle.textContent = `Turn ${clamped} of ${total} • Tap Next Round to keep playing`;
+        turnSubtitle.textContent = `Turn ${clamped} of ${total} • Tap Next to keep playing`;
         renderBoard(move.to, rec.winCells);
         drawCenteredWinLine(rec.winCells, rec.winner);
         if (animate) sound.playWin();
@@ -805,7 +995,7 @@
         const actionDesc = move.type === "place"
           ? `Placed piece on square ${move.to + 1}`
           : `Moved #1 from square ${move.from + 1} &rarr; ${move.to + 1}`;
-        turnTitle.textContent = `Turn ${clamped}: Player ${move.player}`;
+        turnTitle.textContent = `Turn ${clamped}: ${move.player}`;
         turnSubtitle.innerHTML = actionDesc;
         renderBoard(move.to);
       }
@@ -837,10 +1027,11 @@
   }
 
   /* =========================================================================
-   * CPU AI WITH EASY, MEDIUM, AND HARD DIFFICULTIES
+   * CPU AI & "BEST MOVE" HINT CALCULATOR
    * ========================================================================= */
   function scheduleCpuTurn() {
     state.isLocked = true;
+    updateHUD();
     const currentSession = state.sessionId;
 
     setTimeout(() => {
@@ -878,44 +1069,44 @@
     return false;
   }
 
-  function evaluateHeuristic(cpuQueue, humanQueue) {
+  function evaluateHeuristic(targetQueue, oppQueue) {
     let score = 0;
-    const cpuCenterIdx = cpuQueue.indexOf(4);
-    if (cpuCenterIdx !== -1) score += (cpuCenterIdx + 1) * 4;
+    const targetCenterIdx = targetQueue.indexOf(4);
+    if (targetCenterIdx !== -1) score += (targetCenterIdx + 1) * 4;
 
-    const humanCenterIdx = humanQueue.indexOf(4);
-    if (humanCenterIdx !== -1) score -= (humanCenterIdx + 1) * 4;
+    const oppCenterIdx = oppQueue.indexOf(4);
+    if (oppCenterIdx !== -1) score -= (oppCenterIdx + 1) * 4;
 
-    const cpuActive = cpuQueue.length === 3 ? [cpuQueue[1], cpuQueue[2]] : cpuQueue;
-    const humanActive = humanQueue.length === 3 ? [humanQueue[1], humanQueue[2]] : humanQueue;
+    const targetActive = targetQueue.length === 3 ? [targetQueue[1], targetQueue[2]] : targetQueue;
+    const oppActive = oppQueue.length === 3 ? [oppQueue[1], oppQueue[2]] : oppQueue;
 
     for (const line of WIN_LINES) {
-      const cpuCount = line.cells.filter(c => cpuActive.includes(c)).length;
-      const humanCount = line.cells.filter(c => humanActive.includes(c)).length;
-      if (cpuCount === 2 && humanCount === 0) score += 14;
-      if (humanCount === 2 && cpuCount === 0) score -= 14;
+      const tCount = line.cells.filter(c => targetActive.includes(c)).length;
+      const oCount = line.cells.filter(c => oppActive.includes(c)).length;
+      if (tCount === 2 && oCount === 0) score += 14;
+      if (oCount === 2 && tCount === 0) score -= 14;
     }
 
     return score;
   }
 
-  function minimax(xQueue, oQueue, depth, isMaximizing, alpha, beta, cpuSide) {
-    const humanSide = cpuSide === "X" ? "O" : "X";
-    const cpuQueue = cpuSide === "X" ? xQueue : oQueue;
-    const humanQueue = humanSide === "X" ? xQueue : oQueue;
+  function minimax(xQueue, oQueue, depth, isMaximizing, alpha, beta, perspectiveSide) {
+    const oppSide = perspectiveSide === "X" ? "O" : "X";
+    const myQueue = perspectiveSide === "X" ? xQueue : oQueue;
+    const oppQueue = oppSide === "X" ? xQueue : oQueue;
 
-    if (isWinningQueue(cpuQueue)) return 100 + depth * 10;
-    if (isWinningQueue(humanQueue)) return -100 - depth * 10;
-    if (depth === 0) return evaluateHeuristic(cpuQueue, humanQueue);
+    if (isWinningQueue(myQueue)) return 100 + depth * 10;
+    if (isWinningQueue(oppQueue)) return -100 - depth * 10;
+    if (depth === 0) return evaluateHeuristic(myQueue, oppQueue);
 
     const empty = getEmptySquares(xQueue, oQueue);
 
     if (isMaximizing) {
       let maxEval = -Infinity;
       for (const cell of empty) {
-        const nextX = cpuSide === "X" ? applySimulatedMove(xQueue, cell) : xQueue;
-        const nextO = cpuSide === "O" ? applySimulatedMove(oQueue, cell) : oQueue;
-        const score = minimax(nextX, nextO, depth - 1, false, alpha, beta, cpuSide);
+        const nextX = perspectiveSide === "X" ? applySimulatedMove(xQueue, cell) : xQueue;
+        const nextO = perspectiveSide === "O" ? applySimulatedMove(oQueue, cell) : oQueue;
+        const score = minimax(nextX, nextO, depth - 1, false, alpha, beta, perspectiveSide);
         maxEval = Math.max(maxEval, score);
         alpha = Math.max(alpha, score);
         if (beta <= alpha) break;
@@ -924,9 +1115,9 @@
     } else {
       let minEval = Infinity;
       for (const cell of empty) {
-        const nextX = humanSide === "X" ? applySimulatedMove(xQueue, cell) : xQueue;
-        const nextO = humanSide === "O" ? applySimulatedMove(oQueue, cell) : oQueue;
-        const score = minimax(nextX, nextO, depth - 1, true, alpha, beta, cpuSide);
+        const nextX = oppSide === "X" ? applySimulatedMove(xQueue, cell) : xQueue;
+        const nextO = oppSide === "O" ? applySimulatedMove(oQueue, cell) : oQueue;
+        const score = minimax(nextX, nextO, depth - 1, true, alpha, beta, perspectiveSide);
         minEval = Math.min(minEval, score);
         beta = Math.min(beta, score);
         if (beta <= alpha) break;
@@ -935,25 +1126,23 @@
     }
   }
 
-  function computeBestMinimaxMove(searchDepth) {
-    const cpuSide = state.cpuPlayer;
+  function computeBestMoveForSide(side, searchDepth) {
     const xQueue = [...state.pieces.X];
     const oQueue = [...state.pieces.O];
     const empty = getEmptySquares(xQueue, oQueue);
     if (empty.length === 0) return null;
 
     if (xQueue.length === 0 && oQueue.length === 0) {
-      const openings = [4, 0, 2, 6, 8];
-      return openings[Math.floor(Math.random() * openings.length)];
+      return 4;
     }
 
     let bestScore = -Infinity;
     let bestMoves = [];
 
     for (const cell of empty) {
-      const nextX = cpuSide === "X" ? applySimulatedMove(xQueue, cell) : xQueue;
-      const nextO = cpuSide === "O" ? applySimulatedMove(oQueue, cell) : oQueue;
-      const score = minimax(nextX, nextO, searchDepth - 1, false, -Infinity, Infinity, cpuSide);
+      const nextX = side === "X" ? applySimulatedMove(xQueue, cell) : xQueue;
+      const nextO = side === "O" ? applySimulatedMove(oQueue, cell) : oQueue;
+      const score = minimax(nextX, nextO, searchDepth - 1, false, -Infinity, Infinity, side);
 
       if (score > bestScore) {
         bestScore = score;
@@ -976,17 +1165,17 @@
       if (Math.random() < 0.75) {
         return empty[Math.floor(Math.random() * empty.length)];
       }
-      return computeBestMinimaxMove(1);
+      return computeBestMoveForSide(state.cpuPlayer, 1);
     }
 
     if (state.difficulty === "medium") {
       if (Math.random() < 0.3) {
         return empty[Math.floor(Math.random() * empty.length)];
       }
-      return computeBestMinimaxMove(2);
+      return computeBestMoveForSide(state.cpuPlayer, 2);
     }
 
-    return computeBestMinimaxMove(6);
+    return computeBestMoveForSide(state.cpuPlayer, 6);
   }
 
   /* =========================================================================
@@ -1051,12 +1240,13 @@
   }
 
   /* =========================================================================
-   * EVENT LISTENERS
+   * EVENT LISTENERS & KEYBOARD CONTROLS
    * ========================================================================= */
   btnMute.addEventListener("click", () => {
     const isMuted = sound.toggleMute();
     iconSoundOn.classList.toggle("hidden", isMuted);
     iconSoundOff.classList.toggle("hidden", !isMuted);
+    saveSettings();
   });
 
   diffButtons.forEach(btn => {
@@ -1065,11 +1255,26 @@
       diffButtons.forEach(b => b.classList.remove("active"));
       btn.classList.add("active");
       state.difficulty = btn.dataset.diff;
+      saveSettings();
     });
+  });
+
+  timerToggleButtons.forEach(btn => {
+    btn.addEventListener("click", () => {
+      sound.playClick();
+      state.turnTimerEnabled = !state.turnTimerEnabled;
+      syncTimerToggleUI();
+      saveSettings();
+    });
+  });
+
+  [input1pName, inputP1Name, inputP2Name].forEach(inp => {
+    inp.addEventListener("change", saveSettings);
   });
 
   btnModeCpu.addEventListener("click", () => {
     sound.playClick();
+    homeRulesCard.classList.add("hidden");
     modeButtons.classList.add("hidden");
     rolePicker.classList.remove("hidden");
   });
@@ -1077,6 +1282,7 @@
   btnCancelPicker.addEventListener("click", () => {
     sound.playClick();
     rolePicker.classList.add("hidden");
+    homeRulesCard.classList.remove("hidden");
     modeButtons.classList.remove("hidden");
   });
 
@@ -1091,6 +1297,20 @@
   });
 
   btnModePvp.addEventListener("click", () => {
+    sound.playClick();
+    homeRulesCard.classList.add("hidden");
+    modeButtons.classList.add("hidden");
+    pvpPicker.classList.remove("hidden");
+  });
+
+  btnCancelPvp.addEventListener("click", () => {
+    sound.playClick();
+    pvpPicker.classList.add("hidden");
+    homeRulesCard.classList.remove("hidden");
+    modeButtons.classList.remove("hidden");
+  });
+
+  btnStartPvp.addEventListener("click", () => {
     sound.playClick();
     startNewMode("pvp", "X");
   });
@@ -1111,8 +1331,39 @@
     if (state.replay.active || state.gameOver) {
       continueMatchFromReplayOrPostGame();
     } else {
-      // Mid-round restart keeps the current round's starting player
       startMatchRound(false);
+    }
+  });
+
+  btnResetScore.addEventListener("click", () => {
+    sound.playClick();
+    state.scores = { X: 0, O: 0 };
+    scoreX.textContent = "0";
+    scoreO.textContent = "0";
+    if (state.currentGameRecording) {
+      state.currentGameRecording.scoresAfter = { X: 0, O: 0 };
+    }
+  });
+
+  btnHint.addEventListener("click", () => {
+    if (btnHint.disabled) return;
+    sound.playClick();
+    hintModalBackdrop.classList.remove("hidden");
+  });
+
+  btnCancelHint.addEventListener("click", () => {
+    sound.playClick();
+    hintModalBackdrop.classList.add("hidden");
+  });
+
+  btnConfirmHint.addEventListener("click", () => {
+    hintModalBackdrop.classList.add("hidden");
+    const bestSquare = computeBestMoveForSide(state.humanPlayer, 6);
+    if (bestSquare !== null) {
+      state.hintCell = bestSquare;
+      sound.playHint();
+      renderBoard();
+      updateHUD();
     }
   });
 
@@ -1182,6 +1433,67 @@
     applyReplayStep(state.lastGameRecord.moves.length, false);
   });
 
+  btnRepSpeed.addEventListener("click", () => {
+    sound.playClick();
+    state.replay.speed = state.replay.speed === 1 ? 2 : 1;
+    btnRepSpeed.textContent = `${state.replay.speed}x`;
+    modeTag.textContent = `REPLAY • ${state.replay.speed}X`;
+    if (state.replay.playing) {
+      stopReplayTimer();
+      toggleReplayAutoPlay(true);
+    }
+  });
+
+  window.addEventListener("keydown", (e) => {
+    const tag = document.activeElement ? document.activeElement.tagName : "";
+    if (tag === "INPUT" || tag === "TEXTAREA") return;
+
+    if (!hintModalBackdrop.classList.contains("hidden")) {
+      if (e.key === "Escape") {
+        btnCancelHint.click();
+      } else if (e.key === "Enter") {
+        btnConfirmHint.click();
+      }
+      return;
+    }
+
+    if (gameScreen.classList.contains("hidden")) return;
+
+    if (e.key === "r" || e.key === "R") {
+      e.preventDefault();
+      btnRestart.click();
+      return;
+    }
+
+    if (state.replay.active) {
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        if (!btnRepPrev.disabled) btnRepPrev.click();
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        if (!btnRepNext.disabled) btnRepNext.click();
+      } else if (e.key === " ") {
+        e.preventDefault();
+        btnRepPlay.click();
+      }
+      return;
+    }
+
+    if (!state.gameOver) {
+      if ((e.key === "h" || e.key === "H") && !btnHint.classList.contains("hidden") && !btnHint.disabled) {
+        e.preventDefault();
+        btnHint.click();
+        return;
+      }
+
+      const num = parseInt(e.key, 10);
+      if (num >= 1 && num <= 9) {
+        e.preventDefault();
+        handleCellClick(num - 1);
+      }
+    }
+  });
+
   window.addEventListener("resize", () => {
     if (state.gameOver && state.lastGameRecord && !winLineSvg.classList.contains("hidden")) {
       drawCenteredWinLine(state.lastGameRecord.winCells, state.lastGameRecord.winner);
@@ -1189,4 +1501,6 @@
       drawCenteredWinLine(state.lastGameRecord.winCells, state.lastGameRecord.winner);
     }
   });
+
+  loadSavedSettings();
 })();
